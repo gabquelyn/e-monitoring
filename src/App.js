@@ -8,7 +8,7 @@ import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/default-highlig
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 
 import UseDetector from "./hooks/useDetector";
-import { useFace } from "./faceContext";
+
 
 const inputResolution = {
   width: 480,
@@ -23,11 +23,10 @@ function App() {
   const canvasRef = useRef(null);
   const webcamRef = useRef(null);
   const { latest } = UseDetector(webcamRef, canvasRef);
-  const { data, setData } = useFace();
 
   const handleRegisterFace = () => {
     console.log(latest)
-    setData(prev => ({...prev, registered: latest}))
+   
     // setData((prev) => ({ ...prev, registered: getLatestFace() }));
    
   };
@@ -73,7 +72,7 @@ function App() {
               width={inputResolution.width}
               height={inputResolution.height}
               className="absolute"
-            />
+            />  
           </div>
 
           <div className="bg-[#1E293B] rounded-xl px-16 p-10 border border-slate-700 shadow-lg space-y-4">
