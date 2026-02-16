@@ -105,7 +105,7 @@ export default function RegisterAudioVisual() {
   }, []);
 
   return (
-    <div style={{ position: "relative", width: 640, height: 520 }}>
+    <div style={{ position: "relative", width: 640, height: 520 }} className="flex justify-center items-center h-screen">
       <Webcam
         ref={webcamRef}
         videoConstraints={{ width: 640, height: 480 }}
