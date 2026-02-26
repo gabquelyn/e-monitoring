@@ -1,14 +1,9 @@
-import React, { useRef } from "react";
-import "@tensorflow/tfjs";
-// Register WebGL backend.
-import "@tensorflow/tfjs-backend-webgl";
-import "@mediapipe/face_mesh";
+import { useRef, useState } from "react";
 import Webcam from "react-webcam";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/default-highlight";
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 
-import UseDetector from "./hooks/useDetector";
-
+import useDetector from "./hooks/useDetector";
 
 const inputResolution = {
   width: 480,
@@ -22,13 +17,18 @@ const videoConstraints = {
 function App() {
   const canvasRef = useRef(null);
   const webcamRef = useRef(null);
-  const { latest } = UseDetector(webcamRef, canvasRef);
+
+  const [faceData, setFaceData] = useState({
+    tilt: null,
+    mouthOpen: false,
+    loaded: false,
+    currentFace: null,
+  });
+  const [registeredFace, setRegisteredFace] = useState(null);
+  useDetector(webcamRef, canvasRef, (latest) => setFaceData(latest));
 
   const handleRegisterFace = () => {
-    console.log(latest)
-   
-    // setData((prev) => ({ ...prev, registered: getLatestFace() }));
-   
+    setRegisteredFace(faceData.currentFace);
   };
 
   // const compareFace = () => {
@@ -49,9 +49,9 @@ function App() {
       <header className="h-16 border-b border-slate-600 flex items-center justify-end px-6 bg-[#1E293B]">
         <div className="flex items-center gap-4">
           <span
-            className={`px-3 py-1 rounded-full bg-emerald-500/20 text-sm ${data.loaded ? "text-emerald-400" : "text-rose-600"}`}
+            className={`px-3 py-1 rounded-full bg-emerald-500/20 text-sm ${faceData.loaded ? "text-emerald-400" : "text-rose-600"}`}
           >
-            {data.loaded ? "● Monitoring Active" : "● Monitoring In-active"}
+            {faceData.loaded ? "● Monitoring Active" : "● Monitoring In-active"}
           </span>
         </div>
       </header>
@@ -65,14 +65,14 @@ function App() {
               height={inputResolution.height}
               videoConstraints={videoConstraints}
               ref={webcamRef}
-              className="absolute"
+              className="absolute opacity-0"
             />
             <canvas
               ref={canvasRef}
               width={inputResolution.width}
               height={inputResolution.height}
               className="absolute"
-            />  
+            />
           </div>
 
           <div className="bg-[#1E293B] rounded-xl px-16 p-10 border border-slate-700 shadow-lg space-y-4">
@@ -137,18 +137,22 @@ function App() {
               <div className="flex justify-between">
                 <span>Face detection</span>
                 <span
-                  className={data.loaded ? "text-emerald-400" : "text-rose-600"}
+                  className={
+                    faceData.loaded ? "text-emerald-400" : "text-rose-600"
+                  }
                 >
-                  {data.loaded ? "Active" : "Inactive"}
+                  {faceData.loaded ? "Active" : "Inactive"}
                 </span>
               </div>
 
               <div className="flex justify-between">
                 <span>Eye Tracking</span>
                 <span
-                  className={data.loaded ? "text-emerald-400" : "text-rose-600"}
+                  className={
+                    faceData.loaded ? "text-emerald-400" : "text-rose-600"
+                  }
                 >
-                  {data.loaded ? "Active" : "Inactive"}
+                  {faceData.loaded ? "Active" : "Inactive"}
                 </span>
               </div>
 
@@ -156,7 +160,6 @@ function App() {
                 <span>Audio Monitor</span>
                 <span className="text-amber-400">Idle</span>
               </div>
-
             </div>
           </div>
 
@@ -165,14 +168,13 @@ function App() {
               Session Info
             </h2>
 
-
             <div className="max-h-[50vh] overflow-y-auto text-sm">
               <SyntaxHighlighter
                 language="json"
                 style={dracula}
                 showLineNumbers
               >
-                {JSON.stringify(data.registered, null, 2)}
+                {JSON.stringify(registeredFace, null, 2)}
               </SyntaxHighlighter>
             </div>
             <p className="text-sm text-slate-300">Duration: 00:12:45</p>

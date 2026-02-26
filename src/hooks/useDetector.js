@@ -7,16 +7,20 @@ import { useEffect, useRef } from "react";
 import lerp from "../utils/lerp";
 import IMPORTANT_POINTS from "../utils/points";
 
-const useDetector = (videoRef, canvasRef) => {
+const useDetector = (videoRef, canvasRef, onUpdate) => {
   const currentFaceRef = useRef(null);
   const ctxRef = useRef(null);
   const isRunningRef = useRef(true);
   const isDetectingRef = useRef(false);
 
+  // push updates from component
+  const lastSyncRef = useRef(0);
+  const UI_SYNC_INTERVAL = 100;
+
   const detectionRef = useRef({
     tilt: 0,
     mouthOpen: false,
-    loaded: true,
+    loaded: false,
     faces: [],
   });
 
@@ -36,6 +40,7 @@ const useDetector = (videoRef, canvasRef) => {
     let detectTimeout;
 
     // Carry out only the detection for now
+    // pushing updates from here
     const runDetection = async () => {
       if (!isRunningRef.current) {
         return console.log("REturnred here", isRunningRef);
@@ -65,6 +70,7 @@ const useDetector = (videoRef, canvasRef) => {
         currentFaceRef.current = face;
         detectionRef.current = {
           faces,
+          loaded: true,
           tilt: smoothTilt(getHeadTilt(face.keypoints)),
           mouthOpen: getMouthOpenRatio(face.keypoints) > 0.25,
         };
@@ -73,6 +79,29 @@ const useDetector = (videoRef, canvasRef) => {
       }
 
       isDetectingRef.current = false;
+
+      // push update to ui
+      const now = performance.now();
+
+      if (onUpdate && now - lastSyncRef.current > UI_SYNC_INTERVAL) {
+        lastSyncRef.current = now;
+
+        onUpdate?.((prev) => {
+          if (
+            prev?.tilt === detectionRef.current.tilt &&
+            prev?.mouthOpen === detectionRef.current.mouthOpen
+          ) {
+            return prev;
+          }
+
+          return {
+            tilt: detectionRef.current.tilt,
+            mouthOpen: detectionRef.current.mouthOpen,
+            loaded: detectionRef.current.loaded,
+            currentFace: currentFaceRef.current,
+          };
+        });
+      }
       scheduleNext();
     };
 
@@ -80,7 +109,7 @@ const useDetector = (videoRef, canvasRef) => {
     const scheduleNext = () => {
       if (!isRunningRef.current) return;
 
-      const fps = currentFaceRef.current?.length > 0 ? ACTIVE_FPS : IDLE_FPS;
+      const fps = currentFaceRef.current > 0 ? ACTIVE_FPS : IDLE_FPS;
       const delay = 1000 / fps;
       detectTimeout = setTimeout(runDetection, delay);
     };
@@ -127,67 +156,72 @@ const useDetector = (videoRef, canvasRef) => {
       // using the render for the smooothing
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      render.points.forEach((point) => {
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
-        ctx.fillStyle = "lime";
-        ctx.fill();
-        // Head tilt detection
 
-        // Mouth
-        if (render.mouthOpen) {
-          const upperLip = render.points[13];
-          ctx.beginPath();
-          ctx.arc(upperLip.x, upperLip.y, 3, 0, 2 * Math.PI);
-          ctx.fillStyle = "red";
-          ctx.fill();
-        }
+      // IMPORTANT_POINTS.forEach((i) => {
+      //   const point = render.points[i];
+      //   if (!point) return;
+      //   ctx.beginPath();
+      //   ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
+      //   ctx.fillStyle = "lime";
+      //   ctx.fill();
+      //   // Head tilt detection
 
-        // Head tilt
-        if (render.tilt > 10) ctx.fillStyle = "red";
-        else if (render.tilt < -10) ctx.fillStyle = "blue";
-        else ctx.fillStyle = "green";
-
-        ctx.fillText(
-          `Tilt: ${render.tilt.toFixed(1)}°`,
-          render.points[1].x,
-          render.points[1].y - 10,
-        );
-      });
-
-      // for multiple faces but with no smoothing
-      // faces.forEach((face) => {
-      //   face.keypoints.forEach((point) => {
-      //     ctx.beginPath();
-      //     ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
-      //     ctx.fillStyle = "lime";
-      //     ctx.fill();
-      //   });
-
-      //   // talking detection
-      //   if (mouthOpen) {
-      //     // optionally draw red circle on mouth
-      //     const upperLip = face.keypoints[13];
+      //   // Mouth
+      //   if (render.mouthOpen) {
+      //     const upperLip = render.points[13];
       //     ctx.beginPath();
       //     ctx.arc(upperLip.x, upperLip.y, 3, 0, 2 * Math.PI);
       //     ctx.fillStyle = "red";
       //     ctx.fill();
       //   }
 
-      //   // Head tilt detection
-
-      //   if (tilt > 10)
-      //     ctx.fillStyle = "red"; // tilted right
-      //   else if (tilt < -10)
-      //     ctx.fillStyle = "blue"; // tilted left
-      //   else ctx.fillStyle = "green"; // straight
+      //   // Head tilt
+      //   if (render.tilt > 10) ctx.fillStyle = "red";
+      //   else if (render.tilt < -10) ctx.fillStyle = "blue";
+      //   else ctx.fillStyle = "green";
 
       //   ctx.fillText(
-      //     `Tilt: ${tilt.toFixed(1)}°`,
-      //     face.keypoints[1].x,
-      //     face.keypoints[1].y - 10,
+      //     `Tilt: ${render.tilt.toFixed(1)}°`,
+      //     render.points[1].x,
+      //     render.points[1].y - 10,
       //   );
       // });
+
+      // for multiple faces but with no smoothing
+
+      faces.forEach((face) => {
+        face.keypoints.forEach((point) => {
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
+          ctx.fillStyle = "lime";
+          ctx.fill();
+        });
+
+        // talking detection
+        if (mouthOpen) {
+          // optionally draw red circle on mouth
+          const upperLip = face.keypoints[13];
+          ctx.beginPath();
+          ctx.arc(upperLip.x, upperLip.y, 3, 0, 2 * Math.PI);
+          ctx.fillStyle = "red";
+          ctx.fill();
+        }
+
+        // Head tilt detection
+
+        if (tilt > 10)
+          ctx.fillStyle = "red"; // tilted right
+        else if (tilt < -10)
+          ctx.fillStyle = "blue"; // tilted left
+        else ctx.fillStyle = "green"; // straight
+
+        ctx.fillText(
+          `Tilt: ${tilt.toFixed(1)}°`,
+          face.keypoints[1].x,
+          face.keypoints[1].y - 10,
+        );
+      });
+
       renderRaf = requestAnimationFrame(renderLoop);
     };
 
@@ -204,8 +238,6 @@ const useDetector = (videoRef, canvasRef) => {
         },
       );
 
-      setData((prev) => ({ ...prev, loaded: true }));
-
       scheduleNext();
       renderRaf = requestAnimationFrame(renderLoop);
     };
@@ -219,10 +251,6 @@ const useDetector = (videoRef, canvasRef) => {
       detector?.dispose();
     };
   }, [videoRef, canvasRef]);
-
-  return {
-    latest: detectionRef.current,
-  };
 };
 
 export default useDetector;
