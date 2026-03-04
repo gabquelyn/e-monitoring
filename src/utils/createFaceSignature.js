@@ -1,5 +1,5 @@
 import { distance } from "./distance";
-export const createFaceSignature = (keypoints) => {
+ const createFaceSignature = (keypoints) => {
   const leftEye = keypoints[33];
   const rightEye = keypoints[263];
   const nose = keypoints[1];
@@ -19,3 +19,4 @@ export const createFaceSignature = (keypoints) => {
     faceWidth,
   };
 };
+export default createFaceSignature;

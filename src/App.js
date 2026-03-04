@@ -4,6 +4,7 @@ import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/default-highlig
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 
 import useDetector from "./hooks/useDetector";
+import createFaceSignature from "./utils/createFaceSignature";
 
 const inputResolution = {
   width: 480,
@@ -28,7 +29,8 @@ function App() {
   useDetector(webcamRef, canvasRef, (latest) => setFaceData(latest));
 
   const handleRegisterFace = () => {
-    setRegisteredFace(faceData.currentFace);
+    const signature = createFaceSignature(faceData.currentFace.keypoints)
+    setRegisteredFace(signature);
   };
 
   // const compareFace = () => {
@@ -65,7 +67,7 @@ function App() {
               height={inputResolution.height}
               videoConstraints={videoConstraints}
               ref={webcamRef}
-              className="absolute opacity-0"
+              className="absolute"
             />
             <canvas
               ref={canvasRef}

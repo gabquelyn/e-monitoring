@@ -126,7 +126,7 @@ const useDetector = (videoRef, canvasRef, onUpdate) => {
       // all these are for smoothening, linear interpolation with a lerp function
       const target = detectionRef.current;
       const render = renderStateRef.current;
-      const SMOOTH = 0.2;
+      const SMOOTH = 0.4;
 
       render.tilt = lerp(render.tilt, target.tilt, SMOOTH);
       render.mouthOpen = target.mouthOpen;
@@ -157,70 +157,70 @@ const useDetector = (videoRef, canvasRef, onUpdate) => {
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // IMPORTANT_POINTS.forEach((i) => {
-      //   const point = render.points[i];
-      //   if (!point) return;
-      //   ctx.beginPath();
-      //   ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
-      //   ctx.fillStyle = "lime";
-      //   ctx.fill();
-      //   // Head tilt detection
+      IMPORTANT_POINTS.forEach((i) => {
+        const point = render.points[i];
+        if (!point) return;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
+        ctx.fillStyle = "lime";
+        ctx.fill();
+        // Head tilt detection
 
-      //   // Mouth
-      //   if (render.mouthOpen) {
-      //     const upperLip = render.points[13];
-      //     ctx.beginPath();
-      //     ctx.arc(upperLip.x, upperLip.y, 3, 0, 2 * Math.PI);
-      //     ctx.fillStyle = "red";
-      //     ctx.fill();
-      //   }
-
-      //   // Head tilt
-      //   if (render.tilt > 10) ctx.fillStyle = "red";
-      //   else if (render.tilt < -10) ctx.fillStyle = "blue";
-      //   else ctx.fillStyle = "green";
-
-      //   ctx.fillText(
-      //     `Tilt: ${render.tilt.toFixed(1)}°`,
-      //     render.points[1].x,
-      //     render.points[1].y - 10,
-      //   );
-      // });
-
-      // for multiple faces but with no smoothing
-
-      faces.forEach((face) => {
-        face.keypoints.forEach((point) => {
-          ctx.beginPath();
-          ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
-          ctx.fillStyle = "lime";
-          ctx.fill();
-        });
-
-        // talking detection
-        if (mouthOpen) {
-          // optionally draw red circle on mouth
-          const upperLip = face.keypoints[13];
+        // Mouth
+        if (render.mouthOpen) {
+          const upperLip = render.points[13];
           ctx.beginPath();
           ctx.arc(upperLip.x, upperLip.y, 3, 0, 2 * Math.PI);
           ctx.fillStyle = "red";
           ctx.fill();
         }
 
-        // Head tilt detection
-
-        if (tilt > 10)
-          ctx.fillStyle = "red"; // tilted right
-        else if (tilt < -10)
-          ctx.fillStyle = "blue"; // tilted left
-        else ctx.fillStyle = "green"; // straight
+        // Head tilt
+        if (render.tilt > 10) ctx.fillStyle = "red";
+        else if (render.tilt < -10) ctx.fillStyle = "blue";
+        else ctx.fillStyle = "green";
 
         ctx.fillText(
-          `Tilt: ${tilt.toFixed(1)}°`,
-          face.keypoints[1].x,
-          face.keypoints[1].y - 10,
+          `Tilt: ${render.tilt.toFixed(1)}°`,
+          render.points[1].x,
+          render.points[1].y - 10,
         );
       });
+
+      // for multiple faces but with no smoothing
+
+      // faces.forEach((face) => {
+      //   face.keypoints.forEach((point) => {
+      //     ctx.beginPath();
+      //     ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
+      //     ctx.fillStyle = "lime";
+      //     ctx.fill();
+      //   });
+
+      //   // talking detection
+      //   if (mouthOpen) {
+      //     // optionally draw red circle on mouth
+      //     const upperLip = face.keypoints[13];
+      //     ctx.beginPath();
+      //     ctx.arc(upperLip.x, upperLip.y, 3, 0, 2 * Math.PI);
+      //     ctx.fillStyle = "red";
+      //     ctx.fill();
+      //   }
+
+      //   // Head tilt detection
+
+      //   if (tilt > 10)
+      //     ctx.fillStyle = "red"; // tilted right
+      //   else if (tilt < -10)
+      //     ctx.fillStyle = "blue"; // tilted left
+      //   else ctx.fillStyle = "green"; // straight
+
+      //   ctx.fillText(
+      //     `Tilt: ${tilt.toFixed(1)}°`,
+      //     face.keypoints[1].x,
+      //     face.keypoints[1].y - 10,
+      //   );
+      // });
 
       renderRaf = requestAnimationFrame(renderLoop);
     };
