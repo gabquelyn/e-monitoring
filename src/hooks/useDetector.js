@@ -1,11 +1,9 @@
-import * as tf from "@tensorflow/tfjs";
-import * as faceLandmarksDetection from "@tensorflow-models/face-landmarks-detection";
-import "@tensorflow/tfjs-backend-webgl";
 import { getMouthOpenRatio } from "../utils/mouth";
 import { smoothTilt, getHeadTilt } from "../utils/tilt";
 import { useEffect, useRef } from "react";
 import lerp from "../utils/lerp";
 import IMPORTANT_POINTS from "../utils/points";
+import { getGazeScore } from "../utils/getGazeScore";
 
 const useDetector = (videoRef, canvasRef, onUpdate) => {
   const currentFaceRef = useRef(null);
@@ -22,6 +20,8 @@ const useDetector = (videoRef, canvasRef, onUpdate) => {
     mouthOpen: false,
     loaded: false,
     faces: [],
+    gazeScore: 0.5,
+    faceDetected: false,
   });
 
   // for linear interpolation (motion smoothing to make up for time difference between set Timeout detection and Request animation frame rendering)
@@ -31,19 +31,20 @@ const useDetector = (videoRef, canvasRef, onUpdate) => {
     points: [],
   });
 
+  const onUpdateRef = useRef(onUpdate);
+
   useEffect(() => {
     isRunningRef.current = true;
     const ACTIVE_FPS = 15;
     const IDLE_FPS = 5;
-    let renderRaf;
-    let detector;
-    let detectTimeout;
+    let renderRaf, detector, detectTimeout;
+    const smoothTilting = smoothTilt();
 
     // Carry out only the detection for now
     // pushing updates from here
     const runDetection = async () => {
       if (!isRunningRef.current) {
-        return console.log("REturnred here", isRunningRef);
+        return console.log("Returnred here", isRunningRef);
       }
 
       // to prevent stacked inference calls
@@ -71,11 +72,21 @@ const useDetector = (videoRef, canvasRef, onUpdate) => {
         detectionRef.current = {
           faces,
           loaded: true,
-          tilt: smoothTilt(getHeadTilt(face.keypoints)),
+          tilt: smoothTilting(getHeadTilt(face.keypoints)),
           mouthOpen: getMouthOpenRatio(face.keypoints) > 0.25,
+          faceDetected: true,
+          gazeScore: getGazeScore(face.keypoints),
         };
       } else {
-        detectionRef.current.faces = [];
+        currentFaceRef.current = null;
+        detectionRef.current = {
+          faces: [],
+          loaded: false,
+          faceDetected: false,
+          tilt: 0,
+          mouthOpen: false,
+          gazeScore: 0.5,
+        };
       }
 
       isDetectingRef.current = false;
@@ -83,21 +94,23 @@ const useDetector = (videoRef, canvasRef, onUpdate) => {
       // push update to ui
       const now = performance.now();
 
-      if (onUpdate && now - lastSyncRef.current > UI_SYNC_INTERVAL) {
+      if (onUpdateRef.current && now - lastSyncRef.current > UI_SYNC_INTERVAL) {
         lastSyncRef.current = now;
-
-        onUpdate?.((prev) => {
+        onUpdateRef.current((prev) => {
+          const d = detectionRef.current;
           if (
-            prev?.tilt === detectionRef.current.tilt &&
-            prev?.mouthOpen === detectionRef.current.mouthOpen
-          ) {
+            prev?.tilt === d.tilt &&
+            prev?.mouthOpen === d.mouthOpen &&
+            prev?.gazeScore === d.gazeScore &&
+            prev?.faceDetected === d.faceDetected
+          )
             return prev;
-          }
-
           return {
-            tilt: detectionRef.current.tilt,
-            mouthOpen: detectionRef.current.mouthOpen,
-            loaded: detectionRef.current.loaded,
+            tilt: d.tilt,
+            mouthOpen: d.mouthOpen,
+            loaded: d.loaded,
+            faceDetected: d.faceDetected,
+            gazeScore: d.gazeScore,
             currentFace: currentFaceRef.current,
           };
         });
@@ -106,10 +119,10 @@ const useDetector = (videoRef, canvasRef, onUpdate) => {
     };
 
     // In place of RFA, controlled detection using setTimeout to schedule detection
+
     const scheduleNext = () => {
       if (!isRunningRef.current) return;
-
-      const fps = currentFaceRef.current > 0 ? ACTIVE_FPS : IDLE_FPS;
+      const fps = currentFaceRef.current !== null ? ACTIVE_FPS : IDLE_FPS;
       const delay = 1000 / fps;
       detectTimeout = setTimeout(runDetection, delay);
     };
@@ -133,109 +146,89 @@ const useDetector = (videoRef, canvasRef, onUpdate) => {
 
       if (target.faces.length > 0) {
         const keypoints = target.faces[0].keypoints;
-
         if (render.points.length === 0) {
-          // first frame copy
           render.points = keypoints.map((p) => ({ ...p }));
         }
-
-        keypoints.forEach((point, i) => {
-          render.points[i].x = lerp(render.points[i].x, point.x, SMOOTH);
-
-          render.points[i].y = lerp(render.points[i].y, point.y, SMOOTH);
+        keypoints.forEach((pt, i) => {
+          if (!render.points[i]) return;
+          render.points[i].x = lerp(render.points[i].x, pt.x, SMOOTH);
+          render.points[i].y = lerp(render.points[i].y, pt.y, SMOOTH);
         });
       }
 
-      if (!ctxRef.current) {
-        ctxRef.current = canvas.getContext("2d");
-      }
+      if (!ctxRef.current) ctxRef.current = canvas.getContext("2d");
+
       const ctx = ctxRef.current;
-      const { faces, tilt, mouthOpen } = detectionRef.current;
-
-      // reduce the 468 points to important ones (face.keypoints => [1, 13, 33, 263])
-      // using the render for the smooothing
-
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      IMPORTANT_POINTS.forEach((i) => {
-        const point = render.points[i];
-        if (!point) return;
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
-        ctx.fillStyle = "lime";
-        ctx.fill();
-        // Head tilt detection
+      if (target.faces.length > 0) {
+        // Gaze indicator ring around irises
+        [468, 473].forEach((idx) => {
+          const pt = render.points[idx];
+          if (!pt) return;
+          const onCamera = target.gazeScore < 0.3;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 5, 0, 2 * Math.PI);
+          ctx.strokeStyle = onCamera ? "#10b981" : "#f59e0b";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        });
 
-        // Mouth
+        // Landmark dots
+        IMPORTANT_POINTS.forEach((i) => {
+          const pt = render.points[i];
+          if (!pt) return;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 1, 0, 2 * Math.PI);
+          ctx.fillStyle = "rgba(99,255,180,0.7)";
+          ctx.fill();
+        });
+
+        // Mouth indicator
         if (render.mouthOpen) {
           const upperLip = render.points[13];
-          ctx.beginPath();
-          ctx.arc(upperLip.x, upperLip.y, 3, 0, 2 * Math.PI);
-          ctx.fillStyle = "red";
-          ctx.fill();
+          if (upperLip) {
+            ctx.beginPath();
+            ctx.arc(upperLip.x, upperLip.y, 4, 0, 2 * Math.PI);
+            ctx.fillStyle = "#f87171";
+            ctx.fill();
+          }
         }
 
-        // Head tilt
-        if (render.tilt > 10) ctx.fillStyle = "red";
-        else if (render.tilt < -10) ctx.fillStyle = "blue";
-        else ctx.fillStyle = "green";
-
-        ctx.fillText(
-          `Tilt: ${render.tilt.toFixed(1)}°`,
-          render.points[1].x,
-          render.points[1].y - 10,
-        );
-      });
-
-      // for multiple faces but with no smoothing
-
-      // faces.forEach((face) => {
-      //   face.keypoints.forEach((point) => {
-      //     ctx.beginPath();
-      //     ctx.arc(point.x, point.y, 1, 0, 2 * Math.PI);
-      //     ctx.fillStyle = "lime";
-      //     ctx.fill();
-      //   });
-
-      //   // talking detection
-      //   if (mouthOpen) {
-      //     // optionally draw red circle on mouth
-      //     const upperLip = face.keypoints[13];
-      //     ctx.beginPath();
-      //     ctx.arc(upperLip.x, upperLip.y, 3, 0, 2 * Math.PI);
-      //     ctx.fillStyle = "red";
-      //     ctx.fill();
-      //   }
-
-      //   // Head tilt detection
-
-      //   if (tilt > 10)
-      //     ctx.fillStyle = "red"; // tilted right
-      //   else if (tilt < -10)
-      //     ctx.fillStyle = "blue"; // tilted left
-      //   else ctx.fillStyle = "green"; // straight
-
-      //   ctx.fillText(
-      //     `Tilt: ${tilt.toFixed(1)}°`,
-      //     face.keypoints[1].x,
-      //     face.keypoints[1].y - 10,
-      //   );
-      // });
+        // Tilt label
+        const noseTop = render.points[1];
+        if (noseTop) {
+          ctx.fillStyle =
+            Math.abs(render.tilt) < 10
+              ? "#10b981"
+              : Math.abs(render.tilt) < 20
+                ? "#f59e0b"
+                : "#ef4444";
+          ctx.font = "11px monospace";
+          ctx.fillText(
+            `tilt ${render.tilt.toFixed(1)}°`,
+            noseTop.x - 22,
+            noseTop.y - 14,
+          );
+        }
+      }
 
       renderRaf = requestAnimationFrame(renderLoop);
     };
 
     // initialize detector engine
     const init = async () => {
+      // Dynamic import — keeps bundle clean in real project
+      const tf = await import("@tensorflow/tfjs");
+      const fld = await import("@tensorflow-models/face-landmarks-detection");
+      await import("@tensorflow/tfjs-backend-webgl");
+
       await tf.setBackend("webgl");
       await tf.ready();
 
-      detector = await faceLandmarksDetection.createDetector(
-        faceLandmarksDetection.SupportedModels.MediaPipeFaceMesh,
-        {
-          runtime: "tfjs",
-          refineLandmarks: true,
-        },
+      detector = await fld.createDetector(
+        fld.SupportedModels.MediaPipeFaceMesh,
+        { runtime: "tfjs", refineLandmarks: true },
       );
 
       scheduleNext();

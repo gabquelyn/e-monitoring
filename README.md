@@ -1,70 +1,77 @@
-# Getting Started with Create React App
+# E-Monitoring: Face-Based Online Exam Proctoring
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+A web application that helps invigilators supervise remote exams by using the candidate's webcam and facial landmark ("face map") detection to flag suspicious behaviour in real time.
 
-## Available Scripts
+## Motivation
 
-In the project directory, you can run:
+Remote education and online assessment are growing quickly, but many institutions, especially in regions with limited infrastructure and few invigilators, cannot supervise exams reliably. E-Monitoring explores a lightweight, browser-based approach to this problem. It needs no special hardware beyond a laptop or phone with a camera, and it keeps a human in the loop for every final decision.
 
-### `npm start`
+## What it does
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+- Accesses the candidate's webcam during an exam session
+- Detects the face and maps facial landmarks (eyes, nose, mouth, jawline) in real time
+- Estimates cues such as head pose and gaze direction
+- Flags events that may need review, for example:
+  - no face detected / candidate leaves the frame
+  - more than one face in the frame
+  - sustained looking away from the screen
+- Logs flagged events with timestamps so an invigilator can review them afterwards
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+**Flags are indicators, not verdicts.** The system never decides on its own that a candidate cheated. It only surfaces moments for human review.
 
-### `npm test`
+## Tech stack
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+- React (bootstrapped with Create React App)
+- Tailwind CSS
+- MediaPipe Face Mesh, TensorFlow.js
 
-### `npm run build`
+## How it works
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+1. The candidate grants camera access in the browser.
+2. Video frames are passed to the face-landmark model.
+3. Landmark positions are turned into simple, interpretable features (face count, head orientation, eye/gaze estimate).
+4. Rule-based checks compare these features against thresholds and raise flags.
+5. Flags and timestamps are recorded for review.
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+## Getting started
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+```bash
+git clone https://github.com/gabquelyn/e-monitoring.git
+cd e-monitoring
+npm install
+npm start
+```
 
-### `npm run eject`
+The app runs at [http://localhost:3000](http://localhost:3000). Camera access requires `localhost` or HTTPS.
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+Other scripts: `npm test`, `npm run build`.
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+## Privacy, ethics and limitations
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+Proctoring involves sensitive biometric-adjacent data, so these considerations are part of the design:
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+- **Data minimisation:** video is processed in the browser and not stored
+- **Consent and transparency:** candidates should be told what is monitored and why before an exam starts.
+- **Human oversight:** all flags are reviewed by a person; no automated penalties.
+- **Known limitations:** face-detection accuracy can vary with lighting, camera quality, skin tone, head coverings, glasses and disability, which can cause false positives. Evaluating and reducing this bias is open work.
 
-## Learn More
+## Roadmap
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+- [ ] Evaluate detection accuracy and false-positive rates on a diverse test set
+- [ ] Compare rule-based flagging with learned models (e.g. gaze or behaviour classifiers)
+- [ ] Add a reviewer dashboard with an event timeline
+- [ ] Support low-bandwidth and low-end devices
+- [ ] Privacy-preserving processing (on-device inference, minimal retention)
+- [ ] Document a fairness and bias evaluation
 
-To learn React, check out the [React documentation](https://reactjs.org/).
+## Contributing
 
-### Code Splitting
+Issues and suggestions are welcome.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
+## Author
 
-### Analyzing the Bundle Size
+Gabriel Arebamen: [GitHub](https://github.com/gabquelyn)
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
+## License
 
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+MIT

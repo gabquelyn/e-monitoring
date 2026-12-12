@@ -11,10 +11,11 @@ export const getHeadTilt = (keypoints) => {
   return tiltAngle;
 };
 
-let tiltHistory = [];
-
 export const smoothTilt = (angle) => {
-  tiltHistory.push(angle);
-  if (tiltHistory.length > 5) tiltHistory.shift();
-  return tiltHistory.reduce((a,b)=>a+b,0)/tiltHistory.length;
+  const history = [];
+  return (angle) => {
+    history.push(angle);
+    if (history.length > 5) history.shift();
+    return history.reduce((a, b) => a + b, 0) / history.length;
+  };
 };
