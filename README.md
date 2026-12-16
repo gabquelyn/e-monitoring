@@ -1,77 +1,69 @@
-# E-Monitoring: Face-Based Online Exam Proctoring
+# E-Monitoring
 
-A web application that helps invigilators supervise remote exams by using the candidate's webcam and facial landmark ("face map") detection to flag suspicious behaviour in real time.
-
-## Motivation
-
-Remote education and online assessment are growing quickly, but many institutions, especially in regions with limited infrastructure and few invigilators, cannot supervise exams reliably. E-Monitoring explores a lightweight, browser-based approach to this problem. It needs no special hardware beyond a laptop or phone with a camera, and it keeps a human in the loop for every final decision.
-
-## What it does
-
-- Accesses the candidate's webcam during an exam session
-- Detects the face and maps facial landmarks (eyes, nose, mouth, jawline) in real time
-- Estimates cues such as head pose and gaze direction
-- Flags events that may need review, for example:
-  - no face detected / candidate leaves the frame
-  - more than one face in the frame
-  - sustained looking away from the screen
-- Logs flagged events with timestamps so an invigilator can review them afterwards
-
-**Flags are indicators, not verdicts.** The system never decides on its own that a candidate cheated. It only surfaces moments for human review.
-
-## Tech stack
-
-- React (bootstrapped with Create React App)
-- Tailwind CSS
-- MediaPipe Face Mesh, TensorFlow.js
+A browser-based session monitoring app. Face analysis runs **on the user's device** (TensorFlow.js + MediaPipe FaceMesh); only structured events are sent to a Next.js API and stored in MongoDB, where they are scored and analysed.
 
 ## How it works
 
-1. The candidate grants camera access in the browser.
-2. Video frames are passed to the face-landmark model.
-3. Landmark positions are turned into simple, interpretable features (face count, head orientation, eye/gaze estimate).
-4. Rule-based checks compare these features against thresholds and raise flags.
-5. Flags and timestamps are recorded for review.
-
-## Getting started
-
-```bash
-git clone https://github.com/gabquelyn/e-monitoring.git
-cd e-monitoring
-npm install
-npm start
+```
+Webcam ──► FaceMesh (in the browser) ──► per-frame signals
+                                            │  tilt, mouth ratio, gaze score, face count
+                                            ▼
+                                   Event detector (episodes with minimum durations)
+                                            │  batched every 5 s
+                                            ▼
+                         Next.js API routes ──► MongoDB (sessions, events)
+                                            │
+                                            ▼
+                      Risk score on session end ──► Analytics page
 ```
 
-The app runs at [http://localhost:3000](http://localhost:3000). Camera access requires `localhost` or HTTPS.
+- **Detection** (`hooks/useDetector.js`): decoupled detection and render loops, adaptive frame rate (15 FPS with a face, 5 FPS idle), throttled UI updates, smoothed landmarks.
+- **Events** (`lib/eventDetector.js`): a condition must persist past a threshold before it becomes an event (for example, gaze away for 3 s). Each event stores type, start time, duration and severity.
+- **Identity check** (`lib/identity.js`): registration averages 10 frames into a face-proportion signature; during a session it is compared every 2 s, and 3 consecutive mismatches raise `identity_mismatch`.
+- **Risk score** (`lib/risk.js`): points per event type, each capped, total capped at 100. Low < 25, Medium < 60, High otherwise.
+- **Data quality** (`scripts/quality-check.js`): finds orphaned events, bad durations, duplicates, stale sessions and ended sessions without scores.
 
-Other scripts: `npm test`, `npm run build`.
+## Run it
 
-## Privacy, ethics and limitations
+```bash
+npm install
+cp .env.example .env.local     # add your MongoDB connection string
+npm run dev                    # http://localhost:3000
+npm run check:data             # optional data quality report
+```
 
-Proctoring involves sensitive biometric-adjacent data, so these considerations are part of the design:
+Needs a browser with WebGL and a camera. Camera access requires `localhost` or HTTPS.
 
-- **Data minimisation:** video is processed in the browser and not stored
-- **Consent and transparency:** candidates should be told what is monitored and why before an exam starts.
-- **Human oversight:** all flags are reviewed by a person; no automated penalties.
-- **Known limitations:** face-detection accuracy can vary with lighting, camera quality, skin tone, head coverings, glasses and disability, which can cause false positives. Evaluating and reducing this bias is open work.
+## API
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | `/api/sessions` | Start a session, returns `{ id, startedAt }` |
+| GET | `/api/sessions` | Latest 50 sessions with summaries |
+| GET | `/api/sessions/:id` | One session and its events |
+| PATCH | `/api/sessions/:id` | End the session and compute duration, risk score and counts |
+| POST | `/api/sessions/:id/events` | Append up to 200 events (validated server-side) |
+
+## Event types
+
+`no_face`, `multiple_faces`, `looking_away`, `mouth_open`, `head_tilt`, `identity_mismatch`. Thresholds live in `lib/config.js`.
+
+## Privacy
+
+- Video never leaves the browser, and no images or landmarks are stored.
+- Only event metadata is saved server-side. A consent screen appears before the camera starts.
+- Face data is biometric. If you use this with real people, add authentication, a retention policy, and legal review for your jurisdiction.
+
+## Limitations
+
+- Thresholds are hand-picked starting values and have **not** been calibrated against labelled data. Do not treat the risk score as proof of misconduct.
+- The identity check compares a few face proportions. It is a lightweight heuristic, not a reliable biometric.
+- There is no authentication, and the audio monitor is not implemented.
+- Lighting, glasses, camera angle and skin tone can affect landmark accuracy.
 
 ## Roadmap
 
-- [ ] Evaluate detection accuracy and false-positive rates on a diverse test set
-- [ ] Compare rule-based flagging with learned models (e.g. gaze or behaviour classifiers)
-- [ ] Add a reviewer dashboard with an event timeline
-- [ ] Support low-bandwidth and low-end devices
-- [ ] Privacy-preserving processing (on-device inference, minimal retention)
-- [ ] Document a fairness and bias evaluation
-
-## Contributing
-
-Issues and suggestions are welcome.
-
-## Author
-
-Gabriel Arebamen: [GitHub](https://github.com/gabquelyn)
-
-## License
-
-MIT
+- Evaluate on labelled recordings and report precision and recall per event type.
+- Scheduled batch pipeline to a warehouse, with dbt models for session metrics.
+- Authentication and per-organisation data separation.
+- Audio activity monitoring.
