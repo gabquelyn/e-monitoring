@@ -3,8 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Webcam from "react-webcam";
 import useDetector from "@/hooks/useDetector";
 import { createEventDetector } from "@/lib/eventDetector";
-import { averageDescriptors, describeFace, descriptorDistance, loadFaceId } from "@/lib/identity";
-import { DEFAULT_BASELINE, averageBaseline } from "@/lib/signals";
+import { averageSignatures, compareSignatures, createFaceSignature } from "@/lib/identity";
 import { DETECTION as D, EVENT_LABELS } from "@/lib/config";
 
 const RES = { width: 480, height: 360 };
@@ -22,12 +21,9 @@ export default function MonitorApp() {
   const eventDetectorRef = useRef(null);
   const bufferRef = useRef([]);
   const flushingRef = useRef(false);
-  const identityRef = useRef({ descriptor: null, strikes: 0, mismatch: false, checking: false });
-  const baselineRef = useRef(DEFAULT_BASELINE);
+  const identityRef = useRef({ signature: null, strikes: 0, lastCheck: 0, mismatch: false });
 
-  const [status, setStatus] = useState({ modelReady: false, faceDetected: false, facesCount: 0, raw: null, flags: {} });
-  const [idReady, setIdReady] = useState(false);
-  const [idDist, setIdDist] = useState(null);
+  const [status, setStatus] = useState({ modelReady: false, faceDetected: false, facesCount: 0, gazeScore: 0.5 });
   const [registered, setRegistered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState(null);
@@ -43,21 +39,23 @@ export default function MonitorApp() {
     if (!f.faceDetected) {
       id.strikes = 0;
       id.mismatch = false;
+    } else if (id.signature && f.facesCount === 1 && f.ts - id.lastCheck >= D.IDENTITY_CHECK_MS) {
+      id.lastCheck = f.ts;
+      const diff = compareSignatures(id.signature, createFaceSignature(f.keypoints));
+      id.strikes = diff > D.IDENTITY_DIFF ? id.strikes + 1 : 0;
+      id.mismatch = id.strikes >= D.IDENTITY_STRIKES;
     }
-    eventDetectorRef.current?.push({
-      ts: f.ts,
-      faceDetected: f.faceDetected,
-      facesCount: f.facesCount,
-      lookingAway: f.flags.lookingAway,
-      headTilted: f.flags.headTilted,
-      mouthOpen: f.flags.mouthOpen,
-      identityMismatch: id.mismatch,
+    eventDetectorRef.current?.push({ ...f, identityMismatch: id.mismatch });
+  }, []);
+
+  const handleUpdate = useCallback((next) => {
+    setStatus((prev) => {
+      const same = Object.keys(next).every((k) => prev[k] === next[k]);
+      return same ? prev : { ...prev, ...next };
     });
   }, []);
 
-  const handleUpdate = useCallback((next) => setStatus((prev) => ({ ...prev, ...next })), []);
-
-  const { latestFrameRef } = useDetector(webcamRef, canvasRef, { onUpdate: handleUpdate, onFrame: handleFrame, baselineRef });
+  const { latestFrameRef } = useDetector(webcamRef, canvasRef, { onUpdate: handleUpdate, onFrame: handleFrame });
 
   const flushEvents = useCallback(async () => {
     const s = sessionRef.current;
@@ -88,61 +86,21 @@ export default function MonitorApp() {
     };
   }, [session, flushEvents]);
 
-  useEffect(() => {
-    loadFaceId().then(() => setIdReady(true)).catch(() => setError("Could not load the face recognition model."));
-  }, []);
-
-  // While a session runs, compare the face on camera with the registered one.
-  useEffect(() => {
-    if (!session) return;
-    const check = setInterval(async () => {
-      const id = identityRef.current;
-      const video = webcamRef.current?.video;
-      if (id.checking || !id.descriptor || !video || !latestFrameRef.current?.faceDetected) return;
-      id.checking = true;
-      try {
-        const d = await describeFace(video);
-        if (d) {
-          const dist = descriptorDistance(id.descriptor, d);
-          setIdDist(dist);
-          id.strikes = dist > D.IDENTITY_DISTANCE ? id.strikes + 1 : 0;
-          id.mismatch = id.strikes >= D.IDENTITY_STRIKES;
-        }
-      } catch (e) {
-        console.error(e);
-      }
-      id.checking = false;
-    }, D.IDENTITY_CHECK_MS);
-    return () => clearInterval(check);
-  }, [session, latestFrameRef]);
-
   const registerFace = async () => {
     setError("");
     setBusy(true);
-    setMessage("Look straight at the camera and hold still…");
-    const raws = [];
-    const descriptors = [];
-    try {
-      for (let i = 0; i < 10; i++) {
-        const f = latestFrameRef.current;
-        if (f?.faceDetected && f.facesCount === 1 && f.raw) {
-          raws.push(f.raw);
-          if (i % 2 === 0) {
-            const d = await describeFace(webcamRef.current.video);
-            if (d) descriptors.push(d);
-          }
-        }
-        await sleep(150);
-      }
-    } catch (e) {
-      console.error(e);
+    setMessage("Look at the camera and hold still…");
+    const samples = [];
+    for (let i = 0; i < 10; i++) {
+      const f = latestFrameRef.current;
+      if (f?.faceDetected && f.facesCount === 1 && f.keypoints) samples.push(createFaceSignature(f.keypoints));
+      await sleep(150);
     }
-    if (raws.length < 6 || descriptors.length < 3) {
+    if (samples.length < 6) {
       setMessage("");
-      setError("Could not capture a steady face. Make sure only you are in frame, well lit, and try again.");
+      setError("Could not capture a steady face. Make sure only you are in frame and try again.");
     } else {
-      baselineRef.current = averageBaseline(raws);
-      identityRef.current = { descriptor: averageDescriptors(descriptors), strikes: 0, mismatch: false, checking: false };
+      identityRef.current = { signature: averageSignatures(samples), strikes: 0, lastCheck: 0, mismatch: false };
       setRegistered(true);
       setMessage("Face registered. You can start the session.");
     }
@@ -152,9 +110,6 @@ export default function MonitorApp() {
   const startSession = async () => {
     setError("");
     setSummary(null);
-    setIdDist(null);
-    identityRef.current.strikes = 0;
-    identityRef.current.mismatch = false;
     setBusy(true);
     try {
       const res = await fetch("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
@@ -180,7 +135,7 @@ export default function MonitorApp() {
     const s = sessionRef.current;
     if (!s) return;
     setBusy(true);
-    eventDetectorRef.current?.flush();
+    eventDetectorRef.current?.flush(Date.now());
     while (flushingRef.current) await sleep(50);
     await flushEvents();
     sessionRef.current = null;
@@ -224,7 +179,7 @@ export default function MonitorApp() {
 
           {!live && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <button onClick={registerFace} disabled={busy || !ready || !idReady || status.facesCount !== 1}
+              <button onClick={registerFace} disabled={busy || !ready || !status.faceDetected}
                 className="rounded-lg py-3 font-medium bg-slate-600 hover:bg-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed">
                 {registered ? "Register again" : "Register face"}
               </button>
@@ -234,8 +189,7 @@ export default function MonitorApp() {
               </button>
             </div>
           )}
-          {!live && ready && status.facesCount !== 1 && <p className="text-xs text-slate-400">Registration needs exactly one face in view.</p>}
-          {!live && ready && !idReady && <p className="text-xs text-slate-400">Loading face recognition…</p>}
+          {!live && ready && !status.faceDetected && <p className="text-xs text-slate-400">Move into view to enable registration.</p>}
         </div>
 
         {summary && <SummaryCard s={summary} />}
@@ -247,7 +201,7 @@ export default function MonitorApp() {
           <div className="space-y-3 text-sm">
             <Row label="Face detection"><span className={tone(status.faceDetected)}>{status.faceDetected ? "Face found" : ready ? "No face" : "Loading"}</span></Row>
             <Row label="Faces in view"><span className={status.facesCount > 1 ? "text-rose-500" : "text-slate-200"}>{status.facesCount}</span></Row>
-            <Row label="Gaze"><span className={status.faceDetected && !status.flags?.lookingAway ? "text-emerald-400" : "text-amber-400"}>{status.faceDetected ? (status.flags?.lookingAway ? "Away" : "On screen") : "–"}</span></Row>
+            <Row label="Gaze"><span className={status.faceDetected && status.gazeScore < D.GAZE_AWAY ? "text-emerald-400" : "text-amber-400"}>{status.faceDetected ? (status.gazeScore < D.GAZE_AWAY ? "On screen" : "Away") : "–"}</span></Row>
             <Row label="Audio monitor"><span className="text-slate-500">Not built yet</span></Row>
           </div>
         </div>
@@ -272,8 +226,6 @@ export default function MonitorApp() {
             )}
           </div>
         </div>
-
-        <Calibration status={status} base={baselineRef.current} idDist={idDist} />
 
         {live && (
           <button onClick={endSession} disabled={busy} className="w-full bg-rose-600 hover:bg-rose-700 transition rounded-xl py-2 font-medium disabled:opacity-50">
@@ -310,35 +262,5 @@ export function SummaryCard({ s }) {
       </ul>
       <a href="/analytics" className="inline-block text-sm text-cyan-400 hover:underline">View in analytics</a>
     </div>
-  );
-}
-
-function Calibration({ status, base, idDist }) {
-  const r = status.raw;
-  const rows = r
-    ? [
-        ["Eyes off-centre", r.gaze - base.gaze, D.GAZE_DELTA],
-        ["Head turn", Math.abs(r.yaw - base.yaw), D.YAW_DELTA],
-        ["Head up/down", base.pitch == null ? 0 : Math.abs(r.pitch - base.pitch), D.PITCH_DELTA],
-        ["Head tilt (°)", Math.abs(r.tilt - base.tilt), D.TILT_DEG],
-        ["Mouth open", r.mouthRatio, D.MOUTH_OPEN_RATIO],
-      ]
-    : [];
-  return (
-    <details className="border-t border-slate-700 pt-4">
-      <summary className="cursor-pointer text-sm text-slate-300">Calibration values</summary>
-      <p className="text-xs text-slate-500 mt-2">Amber means the value is over its threshold. Thresholds are in lib/config.js.</p>
-      <div className="mt-2 space-y-1 text-xs font-mono">
-        {rows.length === 0 && <p className="text-slate-500">No face in view.</p>}
-        {rows.map(([label, v, t]) => (
-          <div key={label} className={`flex justify-between ${v >= t ? "text-amber-400" : "text-slate-300"}`}>
-            <span>{label}</span><span>{v.toFixed(2)} / {t}</span>
-          </div>
-        ))}
-        <div className={`flex justify-between ${idDist != null && idDist > D.IDENTITY_DISTANCE ? "text-amber-400" : "text-slate-300"}`}>
-          <span>Face distance</span><span>{idDist == null ? "–" : idDist.toFixed(2)} / {D.IDENTITY_DISTANCE}</span>
-        </div>
-      </div>
-    </details>
   );
 }
