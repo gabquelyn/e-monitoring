@@ -202,7 +202,7 @@ export default function MonitorApp() {
             <Row label="Face detection"><span className={tone(status.faceDetected)}>{status.faceDetected ? "Face found" : ready ? "No face" : "Loading"}</span></Row>
             <Row label="Faces in view"><span className={status.facesCount > 1 ? "text-rose-500" : "text-slate-200"}>{status.facesCount}</span></Row>
             <Row label="Gaze"><span className={status.faceDetected && status.gazeScore < D.GAZE_AWAY ? "text-emerald-400" : "text-amber-400"}>{status.faceDetected ? (status.gazeScore < D.GAZE_AWAY ? "On screen" : "Away") : "–"}</span></Row>
-            <Row label="Audio monitor"><span className="text-slate-500">Not built yet</span></Row>
+            {/* <Row label="Audio monitor"><span className="text-slate-500">In active</span></Row> */}
           </div>
         </div>
 
