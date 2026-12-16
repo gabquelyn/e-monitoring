@@ -28,13 +28,6 @@ Face analysis runs in the browser. Only structured events reach the server.
 
 *Average risk score, events by type, and a table of past sessions.*
 
-### Session timeline and summary
-
-| Event timeline | Session summary | Consent screen |
-|---|---|---|
-| ![Event timeline](docs/screenshots/timeline.png) | ![Session summary](docs/screenshots/summary.png) | ![Consent screen](docs/screenshots/consent.png) |
-
----
 
 ## Features
 
