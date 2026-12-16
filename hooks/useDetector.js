@@ -3,12 +3,15 @@ import { useEffect, useRef } from "react";
 import { DETECTION as D } from "@/lib/config";
 import {
   IMPORTANT_POINTS,
-  createTiltSmoother,
+  createSmoother,
   getGazeScore,
   getHeadTilt,
   getMouthOpenRatio,
+  getPitch,
+  getYaw,
   lerp,
 } from "@/lib/geometry";
+import { DEFAULT_BASELINE, evaluateSignals } from "@/lib/signals";
 
 const ACTIVE_FPS = 15;
 const IDLE_FPS = 5;
@@ -17,11 +20,12 @@ const SMOOTH = 0.4;
 
 /**
  * Runs MediaPipe FaceMesh (TensorFlow.js, WebGL) on the webcam stream.
- *  - onFrame(frame): called after every detection (used for event logging)
- *  - onUpdate(state): throttled to ~10/s (used for UI status)
+ *  - onFrame(frame):  after every detection (event logging)
+ *  - onUpdate(state): throttled to ~10/s (UI)
+ *  - baselineRef:     the person's neutral head/gaze values, set at registration
  * Returns latestFrameRef, which always holds the most recent frame.
  */
-export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) {
+export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame, baselineRef }) {
   const latestFrameRef = useRef(null);
   const onUpdateRef = useRef(onUpdate);
   const onFrameRef = useRef(onFrame);
@@ -37,10 +41,10 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
     let detectTimer;
     let raf;
     let lastSync = 0;
-    const smoothTilt = createTiltSmoother();
-    const target = { faces: [], tilt: 0, mouthOpen: false, gazeScore: 0.5 };
-    const render = { tilt: 0, points: [] };
     let ctx = null;
+    const smooth = { tilt: createSmoother(), yaw: createSmoother(3), pitch: createSmoother(3), gaze: createSmoother(3) };
+    const target = { faces: [], flags: { lookingAway: false, headTilted: false, mouthOpen: false }, tilt: 0 };
+    const render = { tilt: 0, points: [] };
 
     const schedule = () => {
       if (!running) return;
@@ -51,7 +55,6 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
     const runDetection = async () => {
       if (!running) return;
       const video = videoRef.current?.video;
-      // Skip if the model isn't ready, the camera isn't ready, or a detection is still running.
       if (!detector || !video || video.readyState !== 4 || busy) return schedule();
 
       busy = true;
@@ -64,35 +67,35 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
       busy = false;
       if (!running) return;
 
-      const face = faces[0];
-      const kp = face?.keypoints;
-      if (face) {
+      const kp = faces[0]?.keypoints;
+      let raw = null;
+      let flags = { lookingAway: false, headTilted: false, mouthOpen: false };
+      if (kp) {
+        raw = {
+          tilt: smooth.tilt(getHeadTilt(kp)),
+          yaw: smooth.yaw(getYaw(kp)),
+          pitch: smooth.pitch(getPitch(kp)),
+          gaze: smooth.gaze(getGazeScore(kp)),
+          mouthRatio: getMouthOpenRatio(kp),
+        };
+        flags = evaluateSignals(raw, baselineRef?.current || DEFAULT_BASELINE);
         target.faces = faces;
-        target.tilt = smoothTilt(getHeadTilt(kp));
-        target.mouthOpen = getMouthOpenRatio(kp) > D.MOUTH_OPEN_RATIO;
-        target.gazeScore = getGazeScore(kp);
+        target.tilt = raw.tilt;
       } else {
-        Object.assign(target, { faces: [], tilt: 0, mouthOpen: false, gazeScore: 0.5 });
+        target.faces = [];
+        target.tilt = 0;
         render.points = [];
       }
+      target.flags = flags;
 
-      const frame = {
-        ts: Date.now(),
-        faceDetected: !!face,
-        facesCount: faces.length,
-        tilt: target.tilt,
-        mouthOpen: target.mouthOpen,
-        gazeScore: target.gazeScore,
-        keypoints: kp || null,
-      };
+      const frame = { ts: Date.now(), faceDetected: !!kp, facesCount: faces.length, raw, flags, keypoints: kp || null };
       latestFrameRef.current = frame;
       onFrameRef.current?.(frame);
 
       const now = performance.now();
       if (now - lastSync > UI_SYNC_MS) {
         lastSync = now;
-        const { keypoints, ts, ...status } = frame;
-        onUpdateRef.current?.({ modelReady: true, ...status });
+        onUpdateRef.current?.({ modelReady: true, faceDetected: frame.faceDetected, facesCount: frame.facesCount, raw, flags });
       }
       schedule();
     };
@@ -106,6 +109,16 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
         render.tilt = lerp(render.tilt, target.tilt, SMOOTH);
 
         if (target.faces.length > 0) {
+          // Outline every face so a second person is visible on screen.
+          ctx.strokeStyle = "rgba(244,63,94,0.9)";
+          ctx.lineWidth = 2;
+          if (target.faces.length > 1) {
+            target.faces.slice(1).forEach((f) => {
+              const b = f.box;
+              if (b) ctx.strokeRect(b.xMin, b.yMin, b.width, b.height);
+            });
+          }
+
           const kps = target.faces[0].keypoints;
           if (render.points.length === 0) render.points = kps.map((p) => ({ ...p }));
           kps.forEach((pt, i) => {
@@ -120,7 +133,7 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
             if (!pts[i]) return;
             ctx.beginPath();
             ctx.arc(pts[i].x, pts[i].y, 5, 0, 2 * Math.PI);
-            ctx.strokeStyle = target.gazeScore < D.GAZE_AWAY ? "#10b981" : "#f59e0b";
+            ctx.strokeStyle = target.flags.lookingAway ? "#f59e0b" : "#10b981";
             ctx.lineWidth = 1.5;
             ctx.stroke();
           });
@@ -133,7 +146,7 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
             ctx.fill();
           });
 
-          if (target.mouthOpen && pts[13]) {
+          if (target.flags.mouthOpen && pts[13]) {
             ctx.beginPath();
             ctx.arc(pts[13].x, pts[13].y, 4, 0, 2 * Math.PI);
             ctx.fillStyle = "#f87171";
@@ -141,8 +154,7 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
           }
 
           if (pts[1]) {
-            const a = Math.abs(render.tilt);
-            ctx.fillStyle = a < 10 ? "#10b981" : a < D.TILT_DEG ? "#f59e0b" : "#ef4444";
+            ctx.fillStyle = target.flags.headTilted ? "#ef4444" : "#10b981";
             ctx.font = "11px monospace";
             ctx.fillText(`tilt ${render.tilt.toFixed(1)}°`, pts[1].x - 22, pts[1].y - 14);
           }
@@ -152,7 +164,6 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
     };
 
     const init = async () => {
-      // Dynamic imports keep TensorFlow out of the server bundle.
       const tf = await import("@tensorflow/tfjs");
       const fld = await import("@tensorflow-models/face-landmarks-detection");
       await import("@tensorflow/tfjs-backend-webgl");
@@ -161,10 +172,11 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
       const d = await fld.createDetector(fld.SupportedModels.MediaPipeFaceMesh, {
         runtime: "tfjs",
         refineLandmarks: true,
+        maxFaces: D.MAX_FACES, // default is 1, which would make a second person invisible
       });
       if (!running) return d.dispose();
       detector = d;
-      onUpdateRef.current?.({ modelReady: true, faceDetected: false, facesCount: 0, tilt: 0, mouthOpen: false, gazeScore: 0.5 });
+      onUpdateRef.current?.({ modelReady: true, faceDetected: false, facesCount: 0, raw: null, flags: target.flags });
       schedule();
       raf = requestAnimationFrame(renderLoop);
     };
@@ -179,7 +191,7 @@ export default function useDetector(videoRef, canvasRef, { onUpdate, onFrame }) 
       cancelAnimationFrame(raf);
       detector?.dispose();
     };
-  }, [videoRef, canvasRef]);
+  }, [videoRef, canvasRef, baselineRef]);
 
   return { latestFrameRef };
 }
